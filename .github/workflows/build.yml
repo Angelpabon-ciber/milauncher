@@ -1,0 +1,184 @@
+name: Crear APK
+on: [push, workflow_dispatch]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Escribir el proyecto
+        run: |
+          mkdir -p app/src/main/java/com/milauncher
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.milauncher'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.milauncher'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <queries>
+              <intent>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+              </intent>
+            </queries>
+            <application android:label="Mi Launcher">
+              <activity android:name=".Main" android:exported="true"
+                  android:launchMode="singleTask"
+                  android:theme="@android:style/Theme.Wallpaper.NoTitleBar">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.HOME"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/milauncher/Main.java <<'EOF'
+          package com.milauncher;
+
+          import android.app.Activity;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.os.Bundle;
+          import android.provider.MediaStore;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+
+          public class Main extends Activity {
+              private final List<ResolveInfo> apps = new ArrayList<>();
+
+              private int dp(int v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  draw();
+              }
+
+              @Override public void onBackPressed() { }
+
+              private void draw() {
+                  PackageManager pm = getPackageManager();
+                  Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  apps.clear();
+                  apps.addAll(pm.queryIntentActivities(main, 0));
+                  apps.sort((a, b) -> a.loadLabel(pm).toString()
+                          .compareToIgnoreCase(b.loadLabel(pm).toString()));
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setFitsSystemWindows(true);
+
+                  GridView grid = new GridView(this);
+                  grid.setNumColumns(4);
+                  grid.setVerticalSpacing(dp(18));
+                  grid.setPadding(dp(8), dp(16), dp(8), dp(8));
+                  grid.setAdapter(new BaseAdapter() {
+                      public int getCount() { return apps.size(); }
+                      public Object getItem(int i) { return apps.get(i); }
+                      public long getItemId(int i) { return i; }
+                      public View getView(int i, View old, ViewGroup parent) {
+                          return icon(apps.get(i), true);
+                      }
+                  });
+                  root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  LinearLayout dock = new LinearLayout(this);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(0x66FFFFFF);
+                  bg.setCornerRadius(dp(32));
+                  dock.setBackground(bg);
+                  dock.setPadding(dp(8), dp(12), dp(8), dp(12));
+                  Intent[] favorites = {
+                      new Intent(Intent.ACTION_DIAL),
+                      Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING),
+                      Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER),
+                      new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                  };
+                  for (Intent f : favorites) {
+                      ResolveInfo r = pm.resolveActivity(f, 0);
+                      if (r == null) continue;
+                      for (ResolveInfo app : apps) {
+                          if (app.activityInfo.packageName.equals(r.activityInfo.packageName)) {
+                              dock.addView(icon(app, false), new LinearLayout.LayoutParams(0, -2, 1));
+                              break;
+                          }
+                      }
+                  }
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.setMargins(dp(12), dp(4), dp(12), dp(12));
+                  root.addView(dock, lp);
+                  setContentView(root);
+              }
+
+              private View icon(ResolveInfo app, boolean label) {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setGravity(Gravity.CENTER_HORIZONTAL);
+
+                  ImageView img = new ImageView(this);
+                  img.setImageDrawable(app.loadIcon(getPackageManager()));
+                  img.setOutlineProvider(new ViewOutlineProvider() {
+                      public void getOutline(View v, Outline o) {
+                          o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), v.getWidth() * 0.23f);
+                      }
+                  });
+                  img.setClipToOutline(true);
+                  box.addView(img, new LinearLayout.LayoutParams(dp(58), dp(58)));
+
+                  if (label) {
+                      TextView t = new TextView(this);
+                      t.setText(app.loadLabel(getPackageManager()));
+                      t.setTextColor(Color.WHITE);
+                      t.setShadowLayer(4, 0, 1, Color.BLACK);
+                      t.setTextSize(12);
+                      t.setSingleLine(true);
+                      t.setGravity(Gravity.CENTER);
+                      box.addView(t);
+                  }
+
+                  box.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_MAIN)
+                          .addCategory(Intent.CATEGORY_LAUNCHER)
+                          .setClassName(app.activityInfo.packageName, app.activityInfo.name)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+                  return box;
+              }
+          }
+          EOF
+      - name: Compilar
+        run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiLauncher
+          path: app/build/outputs/apk/debug/app-debug.apk
